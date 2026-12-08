@@ -124,7 +124,7 @@ struct TestHarness {
         }
 
         if has("--test-stress") {
-            failures += runStressTests(quiet: quiet)
+            failures += await runStressTests(quiet: quiet)
         }
 
         if let path = value(for: "--test-audio") {

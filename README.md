@@ -8,7 +8,8 @@ Voicy is a Swift menu bar app for dictating WhatsApp messages on a Mac with `Con
 - Xcode 26 or its Command Line Tools, with the macOS 26 SDK.
 - WhatsApp Desktop installed and signed in.
 - Microphone, Speech Recognition, and Contacts permissions. Voicy requests these when it starts.
-- Optional Accessibility permission lets Voicy submit the message after you confirm. Without it, open WhatsApp and press Enter in the prefilled chat. Optional Input Monitoring enables Right Option as a second push-to-talk key.
+- Optional Accessibility permission lets Voicy submit the message after you confirm. Without it, open WhatsApp and check that the chat and message are correct before pressing Enter.
+- To use Right Option as a second push-to-talk key, grant Voicy Input Monitoring in System Settings, then quit and relaunch Voicy.
 
 Voicy uses Apple's on-device Speech framework and opens chats in WhatsApp Desktop. It reads no API key.
 
@@ -36,7 +37,7 @@ The executable runs the test suites directly. GitHub Actions runs the same comma
 ## Limitations
 
 - Speech recognition depends on the languages installed on the Mac. It can mishear names and message text.
-- Automatic sending depends on WhatsApp Desktop exposing its composer through Accessibility. A closed window or an existing draft can prevent submission. Voicy checks whether the composer cleared, which does not establish delivery.
+- Automatic sending depends on WhatsApp Desktop exposing its composer through Accessibility. A closed window or an existing draft can prevent submission. Voicy reports "Message sent" when it can read the composer after submission and the full expected message no longer appears in it. The composer may still contain other text. Delivery remains unverified.
 - Incoming voice-note transcription, Telegram, and iMessage are outside the app's current messaging flow.
 - The project has no notarized release.
 

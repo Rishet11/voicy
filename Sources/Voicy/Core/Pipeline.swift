@@ -106,6 +106,22 @@ private final class CarbonHotkey {
 
     deinit { unregister() }
 }
+
+@MainActor
+struct LiveTranscriptHandler {
+    let showPreview: (String) -> Void
+    let parseTranscript: (String) -> Void
+
+    func receivePartial(_ text: String) {
+        showPreview(text)
+    }
+
+    func finish(using finalize: () async throws -> TranscriptionResult) async throws {
+        let final = try await finalize()
+        parseTranscript(final.best)
+    }
+}
+
 /// The end-to-end pipeline. Owned by AppDelegate; `start()` is the only entry.
 @MainActor
 final class Pipeline {
@@ -133,6 +149,13 @@ final class Pipeline {
     private var pendingSpeechChunks: [[Float]] = []
     private var transcriptionInFlight = false
     private var permissionRequestInFlight = false
+    private lazy var liveTranscript = LiveTranscriptHandler(
+        showPreview: { [weak self] text in self?.recordingIndicator.updateTranscript(text) },
+        parseTranscript: { [weak self] text in
+            self?.transcriptionInFlight = false
+            self?.present(transcript: text, transcribeStart: Date())
+        }
+    )
 
     init() {
         recorder.onSamples = { [weak self] samples in
@@ -270,7 +293,7 @@ final class Pipeline {
             let hints = contactNames()
             let session = LiveTranscriptionSession(locale: TranscriberLocale.requestedLocale(), hints: hints) { [weak self] text in
                 Task { @MainActor [weak self] in
-                    self?.recordingIndicator.updateTranscript(text)
+                    self?.liveTranscript.receivePartial(text)
                 }
             }
             liveSession = session
@@ -326,17 +349,9 @@ final class Pipeline {
             present(failure: failure)
             return
         }
-        guard !pcm.isEmpty else {
+        if let failure = Self.captureFailure(pcm: pcm) {
             cancelLiveSession()
-            present(failure: .deviceDeliveredZeroSamples)
-            return
-        }
-        var energy: Float = 0
-        for sample in pcm { energy += sample * sample }
-        let rms = (energy / Float(pcm.count)).squareRoot()
-        guard rms >= 0.001 else {
-            cancelLiveSession()
-            present(failure: .noSpeechDetected)
+            present(failure: failure)
             return
         }
         print("[voicy] capture: \(pcm.count) samples (\(String(format: "%.2f", Double(pcm.count) / 16_000)) s)")
@@ -344,15 +359,14 @@ final class Pipeline {
             transcriptionInFlight = true
             self.liveSession = nil
             self.liveStart = nil
+            let liveTranscript = self.liveTranscript
             Task { @MainActor [weak self] in
                 await liveStart.value
                 let chunks = self?.pendingSpeechChunks ?? []
                 self?.pendingSpeechChunks = []
                 for chunk in chunks { session.append(chunk) }
                 do {
-                    let final = try await session.finish()
-                    self?.transcriptionInFlight = false
-                    self?.present(transcript: final.best, transcribeStart: Date())
+                    try await liveTranscript.finish(using: session.finish)
                 } catch {
                     self?.transcriptionInFlight = false
                     self?.present(failure: .transcriptionFailed)
@@ -362,6 +376,14 @@ final class Pipeline {
             transcriptionInFlight = true
             transcribe(pcm)
         }
+    }
+
+    static func captureFailure(pcm: [Float]) -> PipelineFailure? {
+        guard !pcm.isEmpty else { return .deviceDeliveredZeroSamples }
+        var energy: Float = 0
+        for sample in pcm { energy += sample * sample }
+        let rms = (energy / Float(pcm.count)).squareRoot()
+        return rms >= 0.001 ? nil : .noSpeechDetected
     }
 
     // MARK: - Transcription
