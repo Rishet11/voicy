@@ -1,0 +1,16 @@
+name: Swift CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: swift build
+      - name: Run unit and stress tests
+        run: .build/debug/Voicy --unit-tests --test-stress

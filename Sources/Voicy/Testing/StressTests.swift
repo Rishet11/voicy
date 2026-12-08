@@ -7,7 +7,8 @@ import Foundation
 // macOS privacy state or launching WhatsApp. Live-only cases are explicit
 // skips, never synthetic passes.
 
-func runStressTests(quiet: Bool) -> Int {
+@MainActor
+func runStressTests(quiet: Bool) async -> Int {
     struct CaseResult {
         let name: String
         let status: String
@@ -41,25 +42,33 @@ func runStressTests(quiet: Bool) -> Int {
     }
 
     let silence = [Float](repeating: 0, count: 16_000 * 180)
-    let energy = silence.reduce(Float.zero) { $0 + $1 * $1 }
-    let rms = (energy / Float(silence.count)).squareRoot()
-    if silence.count == 2_880_000 && rms == 0 {
-        pass("pure silence", "180 seconds has zero RMS and produces no speech signal")
+    if Pipeline.captureFailure(pcm: silence) == .noSpeechDetected {
+        pass("pure silence", "recording pipeline rejected 180 seconds of silence")
     } else {
         results.append(CaseResult(name: "pure silence", status: "FAIL",
-                                  detail: "silence signal was not zero"))
+                                  detail: "recording pipeline did not report no speech"))
     }
 
     skip("key mashing", "requires live global hotkey events and Input Monitoring state")
 
     let partial = "message hello to Pul"
-    let final = TranscriptionResult(best: "message hello to Pulkit")
-    if FinalTranscriptGate.text(from: final) == final.best &&
-        FinalTranscriptGate.text(from: final) != partial {
-        pass("mid-sentence release", "only finalized text reaches the send gate")
-    } else {
+    let final = "message hello to Pulkit"
+    var previews: [String] = []
+    var parserInputs: [String] = []
+    let handler = LiveTranscriptHandler(showPreview: { previews.append($0) },
+                                        parseTranscript: { parserInputs.append($0) })
+    handler.receivePartial(partial)
+    do {
+        try await handler.finish { TranscriptionResult(best: final) }
+        if previews == [partial] && parserInputs == [final] {
+            pass("mid-sentence release", "only finalized text reached the parser")
+        } else {
+            results.append(CaseResult(name: "mid-sentence release", status: "FAIL",
+                                      detail: "expected the partial in the preview and only the final in the parser"))
+        }
+    } catch {
         results.append(CaseResult(name: "mid-sentence release", status: "FAIL",
-                                  detail: "partial text crossed the final gate"))
+                                  detail: "finalizing the transcript failed: \(error)"))
     }
 
     skip("WhatsApp unavailable", "requires a live WhatsApp installation and process state")
@@ -199,10 +208,8 @@ func runStressTests(quiet: Bool) -> Int {
 
     // F1: panel placement must follow the user, not whichever screen happens to
     // hold another app's key window.
-    // NSScreen is not Sendable, so the comparison happens entirely on the main
-    // actor and only a verdict crosses back out.
     enum ScreenVerdict { case matchesPointer, wrongScreen, noScreens }
-    let screenVerdict: ScreenVerdict = MainActor.assumeIsolated {
+    let screenVerdict: ScreenVerdict = {
         guard let active = ActiveScreen.current else { return .noScreens }
         let mouse = NSEvent.mouseLocation
         guard let underMouse = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) else {
@@ -211,7 +218,7 @@ func runStressTests(quiet: Bool) -> Int {
             return .matchesPointer
         }
         return underMouse === active ? .matchesPointer : .wrongScreen
-    }
+    }()
     switch screenVerdict {
     case .matchesPointer:
         pass("panels follow the active screen",
@@ -293,11 +300,9 @@ func runStressTests(quiet: Bool) -> Int {
     // The ring buffer must hand back exactly what was pushed. It used to apply a
     // second exponential smoothing on top of an already averaged level, so a full
     // scale push read back as 0.45.
-    let ringReadback = MainActor.assumeIsolated { () -> Float in
-        let levels = RecordingLevels()
-        levels.push(1.0)
-        return levels.bars.last ?? 0
-    }
+    let levels = RecordingLevels()
+    levels.push(1.0)
+    let ringReadback = levels.bars.last ?? 0
     if ringReadback == 1.0 {
         pass("meter has one smoothing stage", "the ring buffer returns the pushed level unchanged")
     } else {

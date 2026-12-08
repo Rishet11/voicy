@@ -34,12 +34,11 @@ struct TestRun {
 
 func runStreamingSafetyTests() -> (passed: Int, failed: Int) {
     var t = TestRun("streaming")
-    let partial = "send hello to Pul"
-    let final = TranscriptionResult(best: "send hello to Pulkit")
-    t.check(FinalTranscriptGate.text(from: final) == final.best,
-            "send text comes from final result")
-    t.check(FinalTranscriptGate.text(from: final) != partial,
-            "partial text cannot be sent")
+    let final = TranscriptionResult(segments: [
+        TranscriptionSegment(best: "send hello ", alternatives: []),
+        TranscriptionSegment(best: "to Pulkit", alternatives: ["to Pul"]),
+    ])
+    t.equal(final.best, "send hello to Pulkit", "final text joins the best finalized segments")
     return t.result
 }
 
